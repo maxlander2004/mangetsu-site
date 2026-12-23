@@ -25,6 +25,7 @@ jobs:
         run: |
           mkdir -p public/screenshots
           cp assets/screenshots/*.jpg public/screenshots/
+          curl -sL https://raw.githubusercontent.com/maxlander2004/Mangetsu/main/.github/readme-images/banner.png -o public/banner.png
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
