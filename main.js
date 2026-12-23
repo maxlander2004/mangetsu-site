@@ -53,6 +53,8 @@ function reveal(el) {
   if (revealed.has(el)) return
   revealed.add(el)
   el.classList.add('is-in')
+  // Clean up the helper classes once the transition is done so they stop
+  // fighting with hover transforms and other transitions.
   const delay = parseInt(getComputedStyle(el).getPropertyValue('--d')) || 0
   const total = 850 + delay
   window.setTimeout(() => {
@@ -241,6 +243,7 @@ if (copyBtn) {
         if (label) label.textContent = original
       }, 1800)
     } catch (err) {
+      // Fallback for older browsers.
       const ta = document.createElement('textarea')
       ta.value = window.location.href
       ta.style.position = 'fixed'
@@ -496,9 +499,11 @@ function loadRelease() {
           el.hidden = false
         })
       }
+      // On total failure: keep static values, show nothing.
     })
 }
 
+// Run after the page is ready. Defer slightly so reveals/paint are not blocked.
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', function () { window.setTimeout(loadRelease, 0) })
 } else {
