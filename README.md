@@ -71,7 +71,7 @@ sizes and download links on its own; no code edit is needed.
 - The contact email `hello@example.com` in `index.html` (closing section).
 - The social share and Open Graph image URLs if you host the site at a final domain. The Open Graph image currently points at the banner in the Mangetsu repository.
 - Add real screenshots to the "Screenshots" section. The phones there are CSS illustrations, not app screenshots.
-- The stats numbers are real app facts (6 reading modes, 9 tracker and server links, 5 APK builds per release). Update them if they change.
+- The stats numbers are real app facts (6 reading modes, 9 tracker and server links, 1 APK build per release). Update them if they change.
 
 ## Facts used on the page
 
