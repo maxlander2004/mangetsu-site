@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -21,27 +21,10 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Download screenshots
+      - name: Prepare screenshots
         run: |
-          mkdir -p assets/screenshots
-          curl -fsSL -o assets/screenshots/01-about.jpg "https://www.codebuff.com/api/v1/generate-image/f0a2fae0-576f-4f8e-bad7-d86ab2f0ce5b.jpg"
-          curl -fsSL -o assets/screenshots/02-manga-details.jpg "https://www.codebuff.com/api/v1/generate-image/24d4937f-6423-4aa5-98a6-225e3a6fbca7.jpg"
-          curl -fsSL -o assets/screenshots/03-settings.jpg "https://www.codebuff.com/api/v1/generate-image/7ec19858-81da-4063-83bf-dab35106feed.jpg"
-          curl -fsSL -o assets/screenshots/04-browse.jpg "https://www.codebuff.com/api/v1/generate-image/90eadab0-2e68-4077-be67-34d566c54dd1.jpg"
-          curl -fsSL -o assets/screenshots/05-recents-updates.jpg "https://www.codebuff.com/api/v1/generate-image/c07df7d9-7aea-4e3b-81fa-29eda09e1674.jpg"
-          curl -fsSL -o assets/screenshots/06-library.jpg "https://www.codebuff.com/api/v1/generate-image/5a3eb226-3e44-4293-b5e8-452e4c810bad.jpg"
-
-      - name: Commit screenshots to repository
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add assets/screenshots
-          if git diff --cached --quiet; then
-            echo "No screenshot changes to commit"
-          else
-            git commit -m "Add app screenshots [skip ci]"
-            git push
-          fi
+          mkdir -p public/screenshots
+          cp assets/screenshots/*.jpg public/screenshots/
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
