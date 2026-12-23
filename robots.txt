@@ -1,1 +1,4 @@
-PLACEHOLDER
+User-agent: *
+Allow: /
+
+Sitemap: https://maxlander2004.github.io/mangetsu-site/sitemap.xml
