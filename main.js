@@ -7,6 +7,22 @@
 const REPO = 'maxlander2004/Mangetsu'
 const RELEASE_API = 'https://api.github.com/repos/' + REPO + '/releases/latest'
 const RELEASE_CACHE_KEY = 'mangetsu:latest-release:v1'
+const RELEASES_PAGE = 'https://github.com/' + REPO + '/releases'
+// Tried again after a short wait before we give up on the live check.
+const RELEASE_RETRY_DELAYS = [1200, 2400]
+// Static fallback: only shown as "last known" when no newer release is known.
+const FALLBACK_RELEASE = {
+  tag_name: 'v1.12.56',
+  published_at: '',
+  assets: [
+    {
+      name: 'Mangetsu-universal-v1.12.56.apk',
+      size: 76441508,
+      browser_download_url:
+        'https://github.com/maxlander2004/Mangetsu/releases/download/v1.12.56/Mangetsu-universal-v1.12.56.apk',
+    },
+  ],
+}
 const ARCH_ORDER = ['arm64-v8a', 'universal', 'armeabi-v7a', 'x86_64', 'x86']
 const ARCH_NOTES = {
   'arm64-v8a': 'Recommended · most phones',
@@ -16,7 +32,10 @@ const ARCH_NOTES = {
   'x86': 'Emulators and older Intel devices',
 }
 
-let currentReleaseData = null
+// Release currently shown on the page, and whether GitHub confirmed it as the
+// newest release in this session.
+let displayedRelease = null
+let releaseConfirmed = false
 
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const canHover = window.matchMedia('(hover: hover) and (pointer: fine)')
@@ -274,29 +293,34 @@ const picker = document.getElementById('picker')
 const pickerList = document.querySelector('[data-picker-list]')
 const pickerVersion = document.querySelector('[data-picker-version]')
 
-function fallbackPickerAssets() {
-  return [
-    {
-      name: 'Mangetsu-universal-v1.12.43.apk',
-      size: 72.8 * 1024 * 1024,
-      url: 'https://github.com/maxlander2004/Mangetsu/releases/download/v1.12.43/Mangetsu-universal-v1.12.43.apk',
-      arch: 'universal',
-    },
-  ]
-}
-
 function buildPicker() {
   if (!pickerList) return
-  var data = currentReleaseData
-  var assets = []
-  if (data && Array.isArray(data.assets)) {
-    assets = data.assets
-      .filter(function (a) { return /\.apk$/i.test(a.name || '') })
-      .map(function (a) {
-        return { name: a.name, size: a.size, url: a.browser_download_url, arch: archOf(a.name) }
-      })
-      .filter(function (a) { return a.arch && a.url })
+  var data = displayedRelease || FALLBACK_RELEASE
+  var versionNum = String(data.tag_name || FALLBACK_RELEASE.tag_name).replace(/^v/i, '')
+
+  // Without a confirmed release, never offer a stale APK link. Send the user
+  // to the releases page instead.
+  if (!releaseConfirmed) {
+    pickerList.innerHTML =
+      '<li class="picker__item">' +
+      '<div class="picker__main">' +
+      '<span class="picker__arch">releases</span>' +
+      '<span class="picker__note">Open the GitHub releases page for the newest build</span>' +
+      '</div>' +
+      '<a class="picker__get" href="' + esc(RELEASES_PAGE) + '" target="_blank" rel="noopener" aria-label="Open the Mangetsu releases page">' +
+      'Open</a></li>'
+    if (pickerVersion) {
+      pickerVersion.textContent = 'Last known version ' + versionNum + ' · newest release not confirmed'
+    }
+    return
   }
+
+  var assets = data.assets
+    .filter(function (a) { return /\.apk$/i.test(a.name || '') })
+    .map(function (a) {
+      return { name: a.name, size: a.size, url: a.browser_download_url, arch: archOf(a.name) }
+    })
+    .filter(function (a) { return a.arch && a.url })
   if (!assets.length) assets = fallbackPickerAssets()
   assets = assets.slice().sort(function (a, b) {
     var ia = ARCH_ORDER.indexOf(a.arch)
@@ -323,17 +347,19 @@ function buildPicker() {
     })
     .join('')
   if (pickerVersion) {
-    if (data && data.tag_name) {
-      var dateStr = data.published_at
-        ? new Date(data.published_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
-        : ''
-      var parts = ['Version ' + data.tag_name.replace(/^v/i, '')]
-      if (dateStr) parts.push('released ' + dateStr)
-      pickerVersion.textContent = parts.join(' · ')
-    } else {
-      pickerVersion.textContent = 'Version 1.12.43'
-    }
+    var dateStr = data.published_at
+      ? new Date(data.published_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+      : ''
+    var parts = ['Version ' + versionNum]
+    if (dateStr) parts.push('released ' + dateStr)
+    pickerVersion.textContent = parts.join(' · ')
   }
+}
+
+function fallbackPickerAssets() {
+  return FALLBACK_RELEASE.assets.map(function (a) {
+    return { name: a.name, size: a.size, url: a.browser_download_url, arch: archOf(a.name) || 'universal' }
+  })
 }
 
 function openPicker() {
@@ -360,7 +386,17 @@ if (picker) {
   })
 }
 
-document.querySelectorAll('[data-main-download],[data-open-picker]').forEach(function (el) {
+document.querySelectorAll('[data-main-download]').forEach(function (el) {
+  el.addEventListener('click', function (e) {
+    // When the newest release is not confirmed, the href points at the releases
+    // page, so let the browser follow it instead of opening the picker.
+    if (!releaseConfirmed) return
+    e.preventDefault()
+    openPicker()
+  })
+})
+
+document.querySelectorAll('[data-open-picker]').forEach(function (el) {
   el.addEventListener('click', function (e) {
     e.preventDefault()
     openPicker()
@@ -404,7 +440,30 @@ function relativeTime(iso) {
   return yr + ' year' + (yr === 1 ? '' : 's') + ' ago'
 }
 
-function applyRelease(data) {
+function versionParts(v) {
+  return String(v || '')
+    .replace(/^v/i, '')
+    .split(/[^0-9]+/)
+    .filter(Boolean)
+    .map(Number)
+}
+
+// True when version a is newer than version b.
+function isNewerVersion(a, b) {
+  var pa = versionParts(a)
+  var pb = versionParts(b)
+  var len = Math.max(pa.length, pb.length)
+  for (var i = 0; i < len; i++) {
+    var x = pa[i] || 0
+    var y = pb[i] || 0
+    if (x !== y) return x > y
+  }
+  return false
+}
+
+// Apply a release to the page. When confirmed is false, the version is shown
+// as "last known" and every download button points at the releases page.
+function applyRelease(data, confirmed) {
   if (!data || !data.tag_name || !Array.isArray(data.assets)) return false
   var assets = data.assets
     .filter(function (a) { return /\.apk$/i.test(a.name || '') })
@@ -423,19 +482,25 @@ function applyRelease(data) {
   })
 
   var main = sorted.find(function (a) { return a.arch === 'universal' }) || sorted.find(function (a) { return a.arch === 'arm64-v8a' }) || sorted[0]
-  currentReleaseData = data
+  var isConfirmed = !!confirmed
+  displayedRelease = data
+  releaseConfirmed = isConfirmed
   var version = data.tag_name
   var versionNum = version.replace(/^v/i, '')
   var sizeMB = formatMB(main.size)
   var releasePage = 'https://github.com/' + REPO + '/releases/tag/' + encodeURIComponent(version)
+  var downloadUrl = isConfirmed ? main.url : RELEASES_PAGE
+  var kicker = isConfirmed ? 'Latest release · GitHub' : 'Last known release · GitHub'
 
   document.querySelectorAll('[data-rv]').forEach(function (el) { el.textContent = 'Version ' + versionNum })
   document.querySelectorAll('[data-rs]').forEach(function (el) { el.textContent = sizeMB + ' MB APK' })
+  document.querySelectorAll('[data-rstate]').forEach(function (el) { el.textContent = isConfirmed ? 'latest' : 'last known' })
   document.querySelectorAll('[data-dv]').forEach(function (el) { el.textContent = version })
   document.querySelectorAll('[data-ds]').forEach(function (el) { el.textContent = sizeMB + ' MB' })
   document.querySelectorAll('[data-df]').forEach(function (el) { el.textContent = main.name })
-  document.querySelectorAll('[data-main-download]').forEach(function (el) { el.setAttribute('href', main.url) })
+  document.querySelectorAll('[data-main-download]').forEach(function (el) { el.setAttribute('href', downloadUrl) })
   document.querySelectorAll('[data-all-builds]').forEach(function (el) { el.setAttribute('href', releasePage) })
+  document.querySelectorAll('[data-dkicker],[data-pkicker]').forEach(function (el) { el.textContent = kicker })
 
   document.querySelectorAll('[data-variants]').forEach(function (ul) {
     ul.setAttribute('aria-label', 'All APK builds for version ' + version)
@@ -450,7 +515,7 @@ function applyRelease(data) {
         '<span class="variant__note">' + esc(note) + '</span>' +
         '</div>' +
         '<span class="variant__size">' + esc(mb) + ' MB</span>' +
-        '<a class="variant__get" href="' + esc(a.url) + '" aria-label="Download the ' + esc(a.arch) + ' APK (' + esc(mb) + ' MB)">' +
+        '<a class="variant__get" href="' + esc(isConfirmed ? a.url : RELEASES_PAGE) + '" aria-label="Download the ' + esc(a.arch) + ' APK (' + esc(mb) + ' MB)">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>' +
         'Download</a></li>'
       )
@@ -460,47 +525,91 @@ function applyRelease(data) {
   return true
 }
 
+function showStatus(kind, data, fetchedAt) {
+  var tag = data && data.tag_name ? data.tag_name : FALLBACK_RELEASE.tag_name
+  var dateStr = data && data.published_at
+    ? new Date(data.published_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+    : ''
+  var parts
+  if (kind === 'latest') {
+    parts = ['Latest release ' + tag]
+    if (dateStr) parts.push('released ' + dateStr)
+    parts.push('updated just now')
+  } else {
+    parts = ['Last known version ' + tag]
+    if (fetchedAt && !isNaN(fetchedAt)) parts.push('saved ' + relativeTime(new Date(fetchedAt).toISOString()))
+    parts.push(kind === 'checking' ? 'checking GitHub for the newest release' : 'could not confirm the newest release')
+  }
+  document.querySelectorAll('[data-du]').forEach(function (el) {
+    el.textContent = parts.join(' · ')
+    el.hidden = false
+  })
+}
+
+function readCachedRelease() {
+  try {
+    var cached = JSON.parse(localStorage.getItem(RELEASE_CACHE_KEY) || 'null')
+    if (!cached || !cached.data || !cached.data.tag_name) return null
+    return cached
+  } catch (e) { return null }
+}
+
+function writeCachedRelease(data) {
+  try {
+    localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ data: data, fetchedAt: Date.now() }))
+  } catch (e) {}
+}
+
+function fetchReleaseOnce() {
+  return fetch(RELEASE_API, {
+    headers: { Accept: 'application/vnd.github+json' },
+    cache: 'no-store',
+  }).then(function (res) {
+    if (!res.ok) throw new Error('http ' + res.status)
+    return res.json()
+  }).then(function (data) {
+    if (!data || !data.tag_name || !Array.isArray(data.assets)) throw new Error('bad release data')
+    return data
+  })
+}
+
 function loadRelease() {
-  fetch(RELEASE_API, { headers: { Accept: 'application/vnd.github+json' } })
-    .then(function (res) {
-      if (!res.ok) throw new Error('http ' + res.status)
-      return res.json()
-    })
-    .then(function (data) {
-      if (!applyRelease(data)) return
-      try {
-        localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ data: data, fetchedAt: Date.now() }))
-      } catch (e) {}
-      var dateStr = data.published_at
-        ? new Date(data.published_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
-        : ''
-      document.querySelectorAll('[data-du]').forEach(function (el) {
-        var parts = ['Latest release ' + data.tag_name]
-        if (dateStr) parts.push('released ' + dateStr)
-        parts.push('updated just now')
-        el.textContent = parts.join(' · ')
-        el.hidden = false
+  // Show a cached version right away, but mark it as last known. A cached
+  // version older than the built-in fallback is ignored.
+  var cached = readCachedRelease()
+  var usableCache = cached && !isNewerVersion(FALLBACK_RELEASE.tag_name, cached.data.tag_name) ? cached : null
+  if (usableCache && applyRelease(usableCache.data, false)) {
+    showStatus('checking', usableCache.data, usableCache.fetchedAt)
+  } else {
+    applyRelease(FALLBACK_RELEASE, false)
+    showStatus('checking', FALLBACK_RELEASE, null)
+  }
+
+  // Retry a couple of times in the background. The page stays usable while
+  // waiting, and keeps showing the last known version if every try fails.
+  var attempt = 0
+  function tryFetch() {
+    attempt += 1
+    fetchReleaseOnce()
+      .then(function (data) {
+        if (!applyRelease(data, true)) throw new Error('bad release data')
+        writeCachedRelease(data)
+        showStatus('latest', data, null)
       })
-    })
-    .catch(function () {
-      var cached = null
-      try { cached = JSON.parse(localStorage.getItem(RELEASE_CACHE_KEY) || 'null') } catch (e) {}
-      if (cached && cached.data && applyRelease(cached.data)) {
-        currentReleaseData = cached.data
-        var dateStr = cached.data.published_at
-          ? new Date(cached.data.published_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
-          : ''
-        var ago = relativeTime(new Date(cached.fetchedAt).toISOString())
-        document.querySelectorAll('[data-du]').forEach(function (el) {
-          var parts = ['Latest release ' + cached.data.tag_name]
-          if (dateStr) parts.push('released ' + dateStr)
-          parts.push('updated ' + ago)
-          el.textContent = parts.join(' · ')
-          el.hidden = false
-        })
-      }
-      // On total failure: keep static values, show nothing.
-    })
+      .catch(function () {
+        if (attempt <= RELEASE_RETRY_DELAYS.length) {
+          window.setTimeout(tryFetch, RELEASE_RETRY_DELAYS[attempt - 1])
+          return
+        }
+        // Could not confirm the newest release. Keep the last known version
+        // (newer cache, else static fallback) and point downloads at Releases.
+        var shown = displayedRelease || FALLBACK_RELEASE
+        if (applyRelease(shown, false)) {
+          showStatus('failed', shown, usableCache && shown === usableCache.data ? usableCache.fetchedAt : null)
+        }
+      })
+  }
+  tryFetch()
 }
 
 // Run after the page is ready. Defer slightly so reveals/paint are not blocked.
